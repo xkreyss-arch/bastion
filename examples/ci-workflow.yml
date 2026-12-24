@@ -1,0 +1,24 @@
+name: CI
+
+"on":
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run test suite
+        run: python3 -m unittest discover -s tests -v
+      - name: Demo twins score 0 and 100
+        run: |
+          python3 -m bastion.cli audit --target hardened --fail-on low --min-score 100
+          python3 -m bastion.cli audit --target vulnerable --format sarif > /tmp/bastion.sarif || true
+          python3 -c "import json; d=json.load(open('/tmp/bastion.sarif')); assert d['version']=='2.1.0'"

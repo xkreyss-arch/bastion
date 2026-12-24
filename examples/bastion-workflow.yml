@@ -1,0 +1,47 @@
+name: Bastion CI gate (example)
+
+# Example consumer workflow — copy to .github/workflows/bastion.yml in your repo: audit your own staging endpoint on every push
+# and upload SARIF to GitHub code scanning. Replace the twin step with your
+# service, and set RECEIVER to your service hotkey ss58.
+#
+# In another repo, use the published action instead of the local path:
+#   uses: xkreyss-arch/bastion@main
+
+"on":
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  bastion:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start hardened demo twin (replace with your staging service)
+        run: |
+          python3 -m bastion.cli twin --mode hardened --port 8791 > twin.log 2>&1 &
+          sleep 2
+          cat twin.log
+
+      - name: Audit endpoint with Bastion
+        id: bastion
+        uses: ./
+        with:
+          target-url: http://127.0.0.1:8791
+          # Receiver hotkey of the demo twin; use your own service hotkey.
+          receiver: 5HMuAqymF33H73ZiBpmZ3TigFzHCopV9doyb9UfQdyDgZMUp
+          confirm-host: 127.0.0.1
+          fail-on: high
+          min-score: "90"
+          sarif-path: bastion.sarif
+
+      - name: Upload SARIF to code scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: bastion.sarif

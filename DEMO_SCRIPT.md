@@ -14,12 +14,18 @@
    leakage: "And the error page hands out seed material."
 4. **0:50 — Audit the hardened twin.** Click the button: 100/100, wall
    green. "Same service, configured correctly. Every breach has a named fix."
-5. **1:05 — CI gate.** Terminal: `python3 -m bastion.cli audit --target
-   vulnerable --fail-on high` → exit 1. "Wire it into CI; SARIF findings
-   land in GitHub code scanning." Download the SARIF from the UI.
+5. **1:05 — Real HTTP + CI gate.** Terminal: start the vulnerable twin
+   (`python3 -m bastion.cli twin --mode vulnerable --port 8791`), then
+   `audit-url http://127.0.0.1:8791 --receiver <twin hotkey>
+   --i-own-this-endpoint --confirm-host 127.0.0.1` → 0/100 over real HTTP
+   with real btauth/1 signatures. Restart the twin `--mode hardened`,
+   same command → 100/100. "Ownership-confirmed, bounded probes, ephemeral
+   test hotkey — never your production key. In CI it's one GitHub Action
+   step; SARIF findings land in code scanning."
 6. **1:20 — Close.** "Zero dependencies, no wallet, no keys. Bastion —
    test your gate before someone else does."
 
 **Honesty notes for the recording:** say "synthetic local twin" out loud;
-do not claim live attacks on real subnets. The live strip is real public
-data; the audit targets are local.
+do not claim live attacks on real subnets. The HTTP audit in step 5 is
+real HTTP against our own localhost twin — say exactly that. The live
+strip is real public data; the audit targets are local.

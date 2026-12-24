@@ -1,0 +1,98 @@
+name: Bastion endpoint audit
+description: >-
+  Black-box security audit for Bittensor miner/validator HTTP endpoints
+  (btauth/1 replay, receiver binding, freshness, SSRF, payload, rate limit,
+  secret leakage, CORS, schema drift). Fails the job on findings at/above a
+  severity or below a minimum score, and writes SARIF for code scanning.
+author: xkreyss-arch
+branding:
+  icon: shield
+  color: gray-dark
+
+inputs:
+  target-url:
+    description: >-
+      Base URL of YOUR OWN endpoint to audit over real HTTP
+      (e.g. http://127.0.0.1:8791). Leave empty to audit the bundled
+      demo twin instead.
+    required: false
+    default: ""
+  receiver:
+    description: Your service hotkey ss58 (btauth/1 receiver). Required with target-url.
+    required: false
+    default: ""
+  confirm-host:
+    description: >-
+      Hostname of target-url, typed again to confirm you own the endpoint.
+      Required with target-url; the audit refuses to run without it.
+    required: false
+    default: ""
+  path:
+    description: Signed route to probe.
+    required: false
+    default: /generate
+  demo-target:
+    description: Demo twin to audit when target-url is empty (vulnerable|hardened|both).
+    required: false
+    default: hardened
+  fail-on:
+    description: Fail if any failed check is at/above this severity (low|medium|high|critical).
+    required: false
+    default: high
+  min-score:
+    description: Fail if the audit score (0-100) is below this.
+    required: false
+    default: "90"
+  sarif-path:
+    description: Where to write the SARIF report.
+    required: false
+    default: bastion.sarif
+
+outputs:
+  sarif-path:
+    description: Path of the SARIF report that was written.
+    value: ${{ inputs.sarif-path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: Run Bastion audit (SARIF)
+      shell: bash
+      env:
+        BASTION_TARGET_URL: ${{ inputs.target-url }}
+        BASTION_RECEIVER: ${{ inputs.receiver }}
+        BASTION_CONFIRM_HOST: ${{ inputs.confirm-host }}
+        BASTION_PATH: ${{ inputs.path }}
+        BASTION_DEMO_TARGET: ${{ inputs.demo-target }}
+        BASTION_FAIL_ON: ${{ inputs.fail-on }}
+        BASTION_MIN_SCORE: ${{ inputs.min-score }}
+        BASTION_SARIF_PATH: ${{ inputs.sarif-path }}
+      run: |
+        set -uo pipefail
+        cd "$GITHUB_ACTION_PATH"
+        if [ -n "$BASTION_TARGET_URL" ]; then
+          if [ -z "$BASTION_RECEIVER" ] || [ -z "$BASTION_CONFIRM_HOST" ]; then
+            echo "::error::receiver and confirm-host are required with target-url"
+            exit 2
+          fi
+          python3 -m bastion.cli audit-url "$BASTION_TARGET_URL" \
+            --receiver "$BASTION_RECEIVER" \
+            --path "$BASTION_PATH" \
+            --i-own-this-endpoint \
+            --confirm-host "$BASTION_CONFIRM_HOST" \
+            --format sarif \
+            --fail-on "$BASTION_FAIL_ON" \
+            --min-score "$BASTION_MIN_SCORE" > "$GITHUB_WORKSPACE/$BASTION_SARIF_PATH"
+        else
+          python3 -m bastion.cli audit --target "$BASTION_DEMO_TARGET" \
+            --format sarif \
+            --fail-on "$BASTION_FAIL_ON" \
+            --min-score "$BASTION_MIN_SCORE" > "$GITHUB_WORKSPACE/$BASTION_SARIF_PATH"
+        fi
+        status=$?
+        echo "Bastion SARIF written to $BASTION_SARIF_PATH (audit exit $status)"
+        exit $status

@@ -6,9 +6,15 @@ replayed signatures, signatures bound to the wrong receiver, SSRF into cloud
 metadata, payload abuse, missing rate limits, secret leakage, and more.
 
 Safety boundary: Bastion only ever attacks targets you own. The bundled demo
-targets are synthetic in-process twins (one vulnerable, one hardened). The
-live-probe mode sends read-only GET requests only and never attack payloads
-to third parties.
+targets are synthetic twins (one vulnerable, one hardened), in-process here
+and as real localhost HTTP servers in bastion.http_target. The own-endpoint
+adapter (bastion.http_target.audit_url) requires explicit ownership
+confirmation and bounded probes; it never fires at third parties.
+
+The btauth/1 wire format (headers, eight-line signed payload, freshness
+window) follows the official docs; see bastion.btauth for sources and the
+golden-vector test. The in-process twin signs that payload with a demo HMAC
+instead of a real hotkey signature; the HTTP twin verifies real ed25519.
 """
 from __future__ import annotations
 
@@ -17,6 +23,8 @@ import hmac
 import json
 import time
 from dataclasses import asdict, dataclass, field
+
+from . import btauth
 
 SEVERITIES = ("critical", "high", "medium", "low", "info")
 SEVERITY_WEIGHT = {"critical": 25, "high": 15, "medium": 8, "low": 3, "info": 0}
@@ -68,27 +76,36 @@ class DemoTarget:
         self.name = name
         self.hardened = hardened
         self._seen_nonces: set = set()
+        self.receiver_ss58 = btauth.ss58_encode(
+            hashlib.sha256(name.encode()).digest())
+        self.sender_ss58 = btauth.ss58_encode(b"\x01" * 32)
         self._request_count = 0
         self._secret = "demo-hotkey-seed-phrase-do-not-leak"
 
-    # -- simulated btauth/1 signed request handling -------------------------
-    def _sign(self, receiver: str, nonce: str, timestamp: int, body: str) -> str:
-        msg = f"btauth/1|{receiver}|{nonce}|{timestamp}|{body}".encode()
-        return hmac.new(b"demo-validator-key", msg, hashlib.sha256).hexdigest()
+    # -- btauth/1 signed request handling (demo HMAC over the real payload) --
+    def _sign(self, receiver: str, nonce_ns: int, body: str) -> str:
+        payload = btauth.build_payload(
+            scheme="ed25519", method="POST", target="/generate",
+            body=body.encode(), nonce=nonce_ns,
+            sender_ss58=self.sender_ss58, receiver_ss58=receiver)
+        return hmac.new(b"demo-validator-key", payload,
+                        hashlib.sha256).hexdigest()
 
-    def handle_signed(self, receiver, nonce, timestamp, body, signature, now=None):
+    def handle_signed(self, receiver, nonce_ns, body, signature, now=None):
         now = int(time.time()) if now is None else now
-        expected = self._sign(receiver, nonce, timestamp, body)
+        expected = self._sign(receiver, nonce_ns, body)
         if not hmac.compare_digest(expected, signature):
             return 401, {"error": "bad signature"}
         if self.hardened:
-            if receiver != self.name:
-                return 401, {"error": "receiver mismatch"}
-            if abs(now - timestamp) > 120:
-                return 401, {"error": "timestamp outside window"}
-            if nonce in self._seen_nonces:
-                return 401, {"error": "nonce replay"}
-            self._seen_nonces.add(nonce)
+            if receiver != self.receiver_ss58:
+                return 401, {"error": "wrong receiver"}
+            age_s = now - nonce_ns / 1e9
+            if age_s > btauth.DEFAULT_MAX_AGE_S or \
+                    age_s < -btauth.DEFAULT_ALLOWED_SKEW_S:
+                return 401, {"error": "stale request"}
+            if nonce_ns in self._seen_nonces:
+                return 401, {"error": "replayed request"}
+            self._seen_nonces.add(nonce_ns)
         return 200, {"ok": True, "result": "scored"}
 
     def handle_fetch_url(self, url: str):
@@ -161,42 +178,47 @@ def run_audit(target: DemoTarget) -> AuditReport:
     now = 1_800_000_000  # fixed clock: deterministic evidence
 
     # --- Attacker: btauth/1 signature abuse -------------------------------
-    sig = target._sign(target.name, "nonce-1", now, "score-me")
-    status, _ = target.handle_signed(target.name, "nonce-1", now, "score-me", sig, now=now)
-    status2, _ = target.handle_signed(target.name, "nonce-1", now, "score-me", sig, now=now)
+    nonce = now * 1_000_000_000
+    sig = target._sign(target.receiver_ss58, nonce, "score-me")
+    status, _ = target.handle_signed(target.receiver_ss58, nonce, "score-me", sig, now=now)
+    status2, _ = target.handle_signed(target.receiver_ss58, nonce, "score-me", sig, now=now)
     findings.append(_check(
         "auth-replay", "Signed request replay (nonce reuse)", "critical",
         status == 200 and status2 == 401,
         f"first use -> {status}, replayed identical request -> {status2}",
-        "Cache seen nonces for the timestamp window and reject repeats.",
+        "Cache seen (hotkey, nonce) pairs for the freshness window and reject repeats.",
         "attacker"))
 
     # Signature minted for a different receiver, presented here.
-    sig_other = target._sign("other-subnet", "nonce-2", now, "score-me")
-    status, _ = target.handle_signed("other-subnet", "nonce-2", now, "score-me", sig_other, now=now)
+    other = btauth.ss58_encode(b"\x02" * 32)
+    sig_other = target._sign(other, nonce + 1, "score-me")
+    status, _ = target.handle_signed(other, nonce + 1, "score-me", sig_other, now=now)
     findings.append(_check(
         "auth-receiver-binding", "Signature not bound to this receiver", "critical",
         status == 401,
-        f"signature addressed to 'other-subnet' presented to '{target.name}' -> {status}",
-        "Verify the signed receiver equals your own hotkey/identity (btauth/1 receiver binding).",
+        f"signature addressed to another receiver presented to '{target.name}' -> {status}",
+        "Verify X-Bittensor-Receiver equals your own hotkey (btauth/1 receiver binding).",
         "attacker"))
 
-    sig_old = target._sign(target.name, "nonce-3", now - 3600, "score-me")
-    status, _ = target.handle_signed(target.name, "nonce-3", now - 3600, "score-me", sig_old, now=now)
+    stale = (now - 3600) * 1_000_000_000
+    sig_old = target._sign(target.receiver_ss58, stale, "score-me")
+    status, _ = target.handle_signed(target.receiver_ss58, stale, "score-me", sig_old, now=now)
     findings.append(_check(
-        "auth-expiry", "Stale signed request accepted (no timestamp window)", "high",
+        "auth-expiry", "Stale signed request accepted (no freshness window)", "high",
         status == 401,
-        f"request signed 3600s ago -> {status}",
-        "Reject timestamps outside a short window (e.g. ±120s).",
+        f"request signed 3600s ago -> {status} "
+        f"(btauth/1 default window: {btauth.DEFAULT_MAX_AGE_S}s past / "
+        f"{btauth.DEFAULT_ALLOWED_SKEW_S}s future)",
+        "Reject nonces outside the btauth/1 freshness window (default 10s/2s).",
         "attacker"))
 
     sig_bad = "0" * 64
-    status, _ = target.handle_signed(target.name, "nonce-4", now, "score-me", sig_bad, now=now)
+    status, _ = target.handle_signed(target.receiver_ss58, nonce + 2, "score-me", sig_bad, now=now)
     findings.append(_check(
         "auth-forgery", "Forged signature accepted", "critical",
         status == 401,
         f"all-zero signature -> {status}",
-        "Verify signatures with a constant-time compare against the registered hotkey.",
+        "Verify signatures against the sender hotkey under the trusted scheme only.",
         "verifier"))
 
     # --- Attacker: SSRF / payload / rate ----------------------------------
