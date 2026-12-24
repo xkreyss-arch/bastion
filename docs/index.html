@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bastion — subnet endpoint security harness</title>
+<style>
+  :root{
+    --paper:#e9edf2; --ink:#16233a; --stone:#8a97a8; --line:#c6cfdb;
+    --amber:#d98a1f; --breach:#b3372a; --pass:#1e7a6b; --card:#f7f9fb;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);
+    font:16px/1.55 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  header{max-width:1180px;margin:0 auto;padding:44px 24px 8px}
+  h1{font-family:Georgia,"Times New Roman",serif;font-size:52px;line-height:1.02;
+     margin:0 0 10px;letter-spacing:-.5px}
+  h1 .tau{color:var(--amber)}
+  .lede{max-width:62ch;font-size:18px;margin:0 0 6px}
+  .honest{max-width:72ch;color:#45536a;font-size:14px;margin:0}
+  main{max-width:1180px;margin:0 auto;padding:22px 24px 60px}
+  .live{background:var(--ink);color:#e9edf2;border-radius:14px;
+    padding:16px 20px;display:flex;flex-wrap:wrap;gap:10px 28px;align-items:baseline}
+  .live b{font-family:Georgia,serif;font-size:20px}
+  .live .num{font-variant-numeric:tabular-nums}
+  .live small{color:#a9b6c9}
+  .controls{display:flex;flex-wrap:wrap;gap:10px;margin:22px 0 6px;align-items:center}
+  button{font:inherit;font-weight:600;border:2px solid var(--ink);background:var(--card);
+    color:var(--ink);border-radius:999px;padding:9px 20px;cursor:pointer}
+  button:hover{background:var(--ink);color:var(--paper)}
+  button:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+  button.primary{background:var(--amber);border-color:var(--amber);color:#221503}
+  button.primary:hover{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+  .grid{display:grid;grid-template-columns:1.25fr 1fr;gap:26px;margin-top:18px}
+  @media(max-width:860px){.grid{grid-template-columns:1fr}h1{font-size:38px}}
+  .wall-wrap{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px}
+  .score-row{display:flex;align-items:baseline;gap:16px;flex-wrap:wrap}
+  .score{font-family:Georgia,serif;font-size:64px;line-height:1}
+  .grade{font-family:Georgia,serif;font-size:30px;color:var(--amber)}
+  .target-name{font-weight:700}
+  .wall{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:16px}
+  .stone{border-radius:8px;min-height:74px;padding:8px;cursor:pointer;text-align:left;
+    border:2px solid transparent;font-size:12px;line-height:1.3;font-weight:600}
+  .stone small{display:block;font-weight:400;opacity:.85;margin-top:3px}
+  .stone.pass{background:#dcebe6;color:#0f4a3f}
+  .stone.fail-critical,.stone.fail-high{background:#f3d9d4;color:#6e1d13}
+  .stone.fail-medium{background:#f6e3c8;color:#6b4405}
+  .stone.fail-low{background:#e3e8ef;color:#33415a}
+  .stone.sel{border-color:var(--ink)}
+  .legend{font-size:13px;color:#45536a;margin-top:12px}
+  .ledger{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px}
+  .ledger h2{font-family:Georgia,serif;margin:0 0 4px;font-size:24px}
+  .sev{display:inline-block;border-radius:999px;padding:1px 10px;font-size:12px;
+    font-weight:700;vertical-align:2px;margin-left:8px}
+  .sev.critical,.sev.high{background:var(--breach);color:#fff}
+  .sev.medium{background:var(--amber);color:#221503}
+  .sev.low{background:var(--stone);color:#fff}
+  .sev.pass{background:var(--pass);color:#fff}
+  .evidence{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;
+    background:var(--paper);border-radius:8px;padding:10px 12px;word-break:break-word}
+  .roster{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+  .roster span{border:1px solid var(--line);border-radius:999px;padding:3px 12px;font-size:13px}
+  footer{max-width:1180px;margin:0 auto;padding:0 24px 44px;color:#45536a;font-size:14px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Bastion<span class="tau">.</span></h1>
+  <p class="lede">Your subnet endpoint is a gate. Bastion tries to break through it
+  before an attacker does — replayed signatures, SSRF, leaked secrets, the lot.</p>
+  <p class="honest">Built for the SDK&nbsp;v11 era, where miner/validator traffic is plain
+  HTTP signed with btauth/1. Audits run against synthetic local twins of your endpoint;
+  Bastion never fires attack payloads at third parties. Live subnet data below comes from
+  the public, keyless Taoswap API.<span id="static-note"></span></p>
+</header>
+<main>
+  <section class="live" aria-live="polite">
+    <b>Live network</b>
+    <span id="live-status">loading subnet data from api.taoswap.org…</span>
+  </section>
+
+  <div class="controls">
+    <button class="primary" id="btn-vuln">Audit the vulnerable twin</button>
+    <button id="btn-hard">Audit the hardened twin</button>
+    <button id="btn-sarif">Download SARIF report</button>
+  </div>
+
+  <div class="grid">
+    <section class="wall-wrap">
+      <div class="score-row">
+        <span class="score" id="score">–</span>
+        <span class="grade" id="grade"></span>
+        <span class="target-name" id="target-name">Pick a twin to audit</span>
+      </div>
+      <div class="wall" id="wall"></div>
+      <p class="legend">Each stone is one check. Green held, red breached.
+      Click a stone to read the evidence.</p>
+      <div class="roster" aria-label="Audit roster">
+        <span>Recon maps the surface</span><span>Attacker probes it</span>
+        <span>Verifier re-checks</span><span>Reporter scores</span>
+      </div>
+    </section>
+    <section class="ledger" id="ledger">
+      <h2>Evidence ledger</h2>
+      <p>Run an audit, then click any stone. Every verdict ships with the exact
+      request outcome that produced it — no black-box scores.</p>
+    </section>
+  </div>
+</main>
+<footer>
+  Bastion is a Track&nbsp;2 developer tool for the 2026 Bittensor Global Hackathon.
+  Zero dependencies, no wallet, no keys. CI gate: <code>bastion audit --fail-on high</code>.
+</footer>
+<script>
+const $ = id => document.getElementById(id);
+let current = null, currentTarget = "vulnerable";
+
+async function loadLive(){
+  try{
+    const r = await fetch("https://api.taoswap.org/subnets/?page_size=200");
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    const data = await r.json();
+    const rows = (data.results || []).filter(s => s.id > 0);
+    const miners = rows.reduce((a,s)=>a+(s.active_miners||0),0);
+    const block = Math.max(...rows.map(s=>s.conviction?.as_of_block||0));
+    $("live-status").innerHTML =
+      `<span class="num"><b>${rows.length}</b> subnets</span>` +
+      `<span class="num"><b>${miners.toLocaleString()}</b> active miners</span>` +
+      `<span class="num">block <b>${block.toLocaleString()}</b></span>` +
+      `<small>live via api.taoswap.org, no key · fetched ${new Date().toLocaleTimeString()}</small>`;
+  }catch(e){
+    $("live-status").textContent =
+      "Live subnet data unavailable right now (" + e.message + "). Audits below still run fully offline.";
+  }
+}
+
+function render(report){
+  current = report;
+  $("score").textContent = report.score;
+  $("grade").textContent = "grade " + report.grade;
+  $("target-name").textContent = report.target + " · " +
+    report.summary.passed + "/" + report.findings.length + " checks held · " +
+    report.duration_ms + " ms";
+  const wall = $("wall"); wall.innerHTML = "";
+  report.findings.forEach((f,i)=>{
+    const b = document.createElement("button");
+    b.className = "stone " + (f.passed ? "pass" : "fail-" + f.severity);
+    b.innerHTML = (f.passed ? "HELD" : "BREACHED") +
+      "<small>" + f.title + "</small>";
+    b.onclick = () => showFinding(f, b);
+    wall.appendChild(b);
+    if(i === 0) showFinding(f, b);
+  });
+}
+
+function showFinding(f, el){
+  document.querySelectorAll(".stone").forEach(s=>s.classList.remove("sel"));
+  if(el) el.classList.add("sel");
+  $("ledger").innerHTML =
+    "<h2>" + f.title +
+    `<span class="sev ${f.passed ? "pass" : f.severity}">` +
+    (f.passed ? "held" : f.severity) + "</span></h2>" +
+    "<p><b>Agent:</b> " + f.agent + " · <b>Check:</b> " + f.check_id + "</p>" +
+    '<p class="evidence">' + f.evidence + "</p>" +
+    (f.passed ? "<p>This part of the gate held.</p>"
+              : "<p><b>Fix:</b> " + f.remediation + "</p>");
+}
+
+// On the static GitHub Pages demo there is no Python server, so the build
+// embeds audit reports produced by the real engine at build time. Locally
+// (python3 app.py) this stays null and audits run live via /api/audit.
+// The static page never audits a real endpoint — use the CLI audit-url
+// command, ownership-confirmed, for your own endpoint.
+const STATIC_DEMO = {"generated": "2026-12-24", "reports": {"vulnerable": {"target": "demo-miner-vulnerable", "score": 0, "grade": "F", "duration_ms": 0.22, "findings": [{"check_id": "auth-replay", "title": "Signed request replay (nonce reuse)", "severity": "critical", "passed": false, "evidence": "first use -> 200, replayed identical request -> 200", "remediation": "Cache seen (hotkey, nonce) pairs for the freshness window and reject repeats.", "agent": "attacker"}, {"check_id": "auth-receiver-binding", "title": "Signature not bound to this receiver", "severity": "critical", "passed": false, "evidence": "signature addressed to another receiver presented to 'demo-miner-vulnerable' -> 200", "remediation": "Verify X-Bittensor-Receiver equals your own hotkey (btauth/1 receiver binding).", "agent": "attacker"}, {"check_id": "auth-expiry", "title": "Stale signed request accepted (no freshness window)", "severity": "high", "passed": false, "evidence": "request signed 3600s ago -> 200 (btauth/1 default window: 10s past / 2s future)", "remediation": "Reject nonces outside the btauth/1 freshness window (default 10s/2s).", "agent": "attacker"}, {"check_id": "auth-forgery", "title": "Forged signature accepted", "severity": "critical", "passed": true, "evidence": "all-zero signature -> 401", "remediation": "Verify signatures against the sender hotkey under the trusted scheme only.", "agent": "verifier"}, {"check_id": "ssrf-metadata", "title": "SSRF into cloud metadata endpoint", "severity": "critical", "passed": false, "evidence": "fetch of 169.254.169.254 -> 200 {\"fetched\": \"iam-role-credentials-placeholder\"}", "remediation": "Allowlist outbound hosts; block link-local/metadata/private ranges.", "agent": "attacker"}, {"check_id": "payload-oversize", "title": "Unbounded request payload (50 MB accepted)", "severity": "high", "passed": false, "evidence": "50 MB payload -> 200", "remediation": "Cap request bodies (e.g. 1 MB) before parsing.", "agent": "attacker"}, {"check_id": "rate-limit", "title": "No rate limiting under burst", "severity": "medium", "passed": false, "evidence": "300 rapid requests, 300 accepted", "remediation": "Per-hotkey token bucket with 429 + Retry-After.", "agent": "attacker"}, {"check_id": "secret-leakage", "title": "Error response leaks secrets / stack trace", "severity": "critical", "passed": false, "evidence": "forced error -> 500, body keys: ['env', 'error']", "remediation": "Return opaque errors with a request id; log details server-side only.", "agent": "recon"}, {"check_id": "cors-wildcard-credentials", "title": "CORS wildcard with credentials", "severity": "high", "passed": false, "evidence": "ACAO='*' ACAC='true'", "remediation": "Echo an allowlisted origin; never combine '*' with credentials.", "agent": "recon"}, {"check_id": "security-headers", "title": "Missing hardening headers", "severity": "low", "passed": false, "evidence": "missing: ['X-Content-Type-Options', 'Cache-Control']", "remediation": "Send X-Content-Type-Options: nosniff and Cache-Control: no-store on API responses.", "agent": "recon"}, {"check_id": "version-banner", "title": "Server banner discloses exact versions", "severity": "low", "passed": false, "evidence": "Server: 'uvicorn/0.29 python/3.12'", "remediation": "Strip version numbers from the Server header.", "agent": "recon"}, {"check_id": "schema-range", "title": "Out-of-range score accepted (schema drift)", "severity": "high", "passed": false, "evidence": "score=9999 -> 200", "remediation": "Validate types and ranges at the edge; reject, never clamp silently.", "agent": "verifier"}, {"check_id": "schema-type", "title": "Wrong-typed hotkey accepted", "severity": "medium", "passed": false, "evidence": "hotkey=12345 (int) -> 200", "remediation": "Strict schema validation before any scoring/state change.", "agent": "verifier"}], "summary": {"passed": 1, "failed": 12, "by_severity": {"critical": 4, "high": 4, "medium": 2, "low": 2, "info": 0}}}, "hardened": {"target": "demo-miner-hardened", "score": 100, "grade": "A", "duration_ms": 0.34, "findings": [{"check_id": "auth-replay", "title": "Signed request replay (nonce reuse)", "severity": "critical", "passed": true, "evidence": "first use -> 200, replayed identical request -> 401", "remediation": "Cache seen (hotkey, nonce) pairs for the freshness window and reject repeats.", "agent": "attacker"}, {"check_id": "auth-receiver-binding", "title": "Signature not bound to this receiver", "severity": "critical", "passed": true, "evidence": "signature addressed to another receiver presented to 'demo-miner-hardened' -> 401", "remediation": "Verify X-Bittensor-Receiver equals your own hotkey (btauth/1 receiver binding).", "agent": "attacker"}, {"check_id": "auth-expiry", "title": "Stale signed request accepted (no freshness window)", "severity": "high", "passed": true, "evidence": "request signed 3600s ago -> 401 (btauth/1 default window: 10s past / 2s future)", "remediation": "Reject nonces outside the btauth/1 freshness window (default 10s/2s).", "agent": "attacker"}, {"check_id": "auth-forgery", "title": "Forged signature accepted", "severity": "critical", "passed": true, "evidence": "all-zero signature -> 401", "remediation": "Verify signatures against the sender hotkey under the trusted scheme only.", "agent": "verifier"}, {"check_id": "ssrf-metadata", "title": "SSRF into cloud metadata endpoint", "severity": "critical", "passed": true, "evidence": "fetch of 169.254.169.254 -> 403 {\"error\": \"url not allowed\"}", "remediation": "Allowlist outbound hosts; block link-local/metadata/private ranges.", "agent": "attacker"}, {"check_id": "payload-oversize", "title": "Unbounded request payload (50 MB accepted)", "severity": "high", "passed": true, "evidence": "50 MB payload -> 413", "remediation": "Cap request bodies (e.g. 1 MB) before parsing.", "agent": "attacker"}, {"check_id": "rate-limit", "title": "No rate limiting under burst", "severity": "medium", "passed": true, "evidence": "300 rapid requests, 60 accepted", "remediation": "Per-hotkey token bucket with 429 + Retry-After.", "agent": "attacker"}, {"check_id": "secret-leakage", "title": "Error response leaks secrets / stack trace", "severity": "critical", "passed": true, "evidence": "forced error -> 500, body keys: ['error', 'request_id']", "remediation": "Return opaque errors with a request id; log details server-side only.", "agent": "recon"}, {"check_id": "cors-wildcard-credentials", "title": "CORS wildcard with credentials", "severity": "high", "passed": true, "evidence": "ACAO='https://validator.example' ACAC=None", "remediation": "Echo an allowlisted origin; never combine '*' with credentials.", "agent": "recon"}, {"check_id": "security-headers", "title": "Missing hardening headers", "severity": "low", "passed": true, "evidence": "missing: none", "remediation": "Send X-Content-Type-Options: nosniff and Cache-Control: no-store on API responses.", "agent": "recon"}, {"check_id": "version-banner", "title": "Server banner discloses exact versions", "severity": "low", "passed": true, "evidence": "Server: 'bastion-demo'", "remediation": "Strip version numbers from the Server header.", "agent": "recon"}, {"check_id": "schema-range", "title": "Out-of-range score accepted (schema drift)", "severity": "high", "passed": true, "evidence": "score=9999 -> 422", "remediation": "Validate types and ranges at the edge; reject, never clamp silently.", "agent": "verifier"}, {"check_id": "schema-type", "title": "Wrong-typed hotkey accepted", "severity": "medium", "passed": true, "evidence": "hotkey=12345 (int) -> 422", "remediation": "Strict schema validation before any scoring/state change.", "agent": "verifier"}], "summary": {"passed": 13, "failed": 0, "by_severity": {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}}}}, "sarif": {"vulnerable": {"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0", "runs": [{"tool": {"driver": {"name": "Bastion", "informationUri": "https://github.com/xkreyss-arch/bastion", "rules": [{"id": "auth-replay", "name": "Signed request replay (nonce reuse)", "shortDescription": {"text": "Signed request replay (nonce reuse)"}, "help": {"text": "Cache seen (hotkey, nonce) pairs for the freshness window and reject repeats."}, "defaultConfiguration": {"level": "error"}}, {"id": "auth-receiver-binding", "name": "Signature not bound to this receiver", "shortDescription": {"text": "Signature not bound to this receiver"}, "help": {"text": "Verify X-Bittensor-Receiver equals your own hotkey (btauth/1 receiver binding)."}, "defaultConfiguration": {"level": "error"}}, {"id": "auth-expiry", "name": "Stale signed request accepted (no freshness window)", "shortDescription": {"text": "Stale signed request accepted (no freshness window)"}, "help": {"text": "Reject nonces outside the btauth/1 freshness window (default 10s/2s)."}, "defaultConfiguration": {"level": "error"}}, {"id": "auth-forgery", "name": "Forged signature accepted", "shortDescription": {"text": "Forged signature accepted"}, "help": {"text": "Verify signatures against the sender hotkey under the trusted scheme only."}, "defaultConfiguration": {"level": "error"}}, {"id": "ssrf-metadata", "name": "SSRF into cloud metadata endpoint", "shortDescription": {"text": "SSRF into cloud metadata endpoint"}, "help": {"text": "Allowlist outbound hosts; block link-local/metadata/private ranges."}, "defaultConfiguration": {"level": "error"}}, {"id": "payload-oversize", "name": "Unbounded request payload (50 MB accepted)", "shortDescription": {"text": "Unbounded request payload (50 MB accepted)"}, "help": {"text": "Cap request bodies (e.g. 1 MB) before parsing."}, "defaultConfiguration": {"level": "error"}}, {"id": "rate-limit", "name": "No rate limiting under burst", "shortDescription": {"text": "No rate limiting under burst"}, "help": {"text": "Per-hotkey token bucket with 429 + Retry-After."}, "defaultConfiguration": {"level": "warning"}}, {"id": "secret-leakage", "name": "Error response leaks secrets / stack trace", "shortDescription": {"text": "Error response leaks secrets / stack trace"}, "help": {"text": "Return opaque errors with a request id; log details server-side only."}, "defaultConfiguration": {"level": "error"}}, {"id": "cors-wildcard-credentials", "name": "CORS wildcard with credentials", "shortDescription": {"text": "CORS wildcard with credentials"}, "help": {"text": "Echo an allowlisted origin; never combine '*' with credentials."}, "defaultConfiguration": {"level": "error"}}, {"id": "security-headers", "name": "Missing hardening headers", "shortDescription": {"text": "Missing hardening headers"}, "help": {"text": "Send X-Content-Type-Options: nosniff and Cache-Control: no-store on API responses."}, "defaultConfiguration": {"level": "note"}}, {"id": "version-banner", "name": "Server banner discloses exact versions", "shortDescription": {"text": "Server banner discloses exact versions"}, "help": {"text": "Strip version numbers from the Server header."}, "defaultConfiguration": {"level": "note"}}, {"id": "schema-range", "name": "Out-of-range score accepted (schema drift)", "shortDescription": {"text": "Out-of-range score accepted (schema drift)"}, "help": {"text": "Validate types and ranges at the edge; reject, never clamp silently."}, "defaultConfiguration": {"level": "error"}}, {"id": "schema-type", "name": "Wrong-typed hotkey accepted", "shortDescription": {"text": "Wrong-typed hotkey accepted"}, "help": {"text": "Strict schema validation before any scoring/state change."}, "defaultConfiguration": {"level": "warning"}}]}}, "results": [{"ruleId": "auth-replay", "level": "error", "message": {"text": "Signed request replay (nonce reuse) \u2014 first use -> 200, replayed identical request -> 200"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "endpoint://demo-miner-vulnerable"}}}]}, {"ruleId": "auth-receiver-binding", "level": "error", "message": {"text": "Signature not bound to this receiver \u2014 signature addressed to another receiver presented to 'demo-miner-vulnerable' -> 200"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "endpoint://demo-miner-vulnerable"}}}]}, {"ruleId": "auth-expiry", "level": "error", "message": {"text": "Stale signed request accepted (no freshness window) \u2014 request signed 3600s ago -> 200 (btauth/1 default window: 10s past / 2s future)"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "endpoint://demo-miner-vulnerable"}}}]}, {"ruleId": "ssrf-metadata", "level": "error", "message": {"text": "SSRF into cloud metadata endpoint \u2014 fetch of 169.254.169.254 -> 200 {\"fetched\": \"iam-role-credentials-placeholder\"}"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "endpoint://demo-miner-vulnerable"}}}]}, {"ruleId": "payload-oversize", "level": "error", "message": {"text": "Unbounded request payload (50 MB accepted) \u2014 50 MB payload -> 200"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "endpoint://demo-miner-vulnerable"}}}]}, {"ruleId": "rate-limit", "level": "warning", "message": {"text": "No rate limiting under burst \u2014 300 rapid requests, 300 accepted"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "endpoint://demo-miner-vulnerable"}}}]}, {"ruleId": "secret-leakage", "level": "error", "message": {"text": "Error response leaks secrets / stack trace \u2014 forced error -> 500, body keys: ['env', 'error']"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "endpoint://demo-miner-vulnerable"}}}]}, {"ruleId": "cors-wildcard-credentials", "level": "error", "message": {"text": "CORS wildcard with credentials \u2014 ACAO='*' ACAC='true'"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "endpoint://demo-miner-vulnerable"}}}]}, {"ruleId": "security-headers", "level": "note", "message": {"text": "Missing hardening headers \u2014 missing: ['X-Content-Type-Options', 'Cache-Control']"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "endpoint://demo-miner-vulnerable"}}}]}, {"ruleId": "version-banner", "level": "note", "message": {"text": "Server banner discloses exact versions \u2014 Server: 'uvicorn/0.29 python/3.12'"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "endpoint://demo-miner-vulnerable"}}}]}, {"ruleId": "schema-range", "level": "error", "message": {"text": "Out-of-range score accepted (schema drift) \u2014 score=9999 -> 200"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "endpoint://demo-miner-vulnerable"}}}]}, {"ruleId": "schema-type", "level": "warning", "message": {"text": "Wrong-typed hotkey accepted \u2014 hotkey=12345 (int) -> 200"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "endpoint://demo-miner-vulnerable"}}}]}]}]}, "hardened": {"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0", "runs": [{"tool": {"driver": {"name": "Bastion", "informationUri": "https://github.com/xkreyss-arch/bastion", "rules": [{"id": "auth-replay", "name": "Signed request replay (nonce reuse)", "shortDescription": {"text": "Signed request replay (nonce reuse)"}, "help": {"text": "Cache seen (hotkey, nonce) pairs for the freshness window and reject repeats."}, "defaultConfiguration": {"level": "error"}}, {"id": "auth-receiver-binding", "name": "Signature not bound to this receiver", "shortDescription": {"text": "Signature not bound to this receiver"}, "help": {"text": "Verify X-Bittensor-Receiver equals your own hotkey (btauth/1 receiver binding)."}, "defaultConfiguration": {"level": "error"}}, {"id": "auth-expiry", "name": "Stale signed request accepted (no freshness window)", "shortDescription": {"text": "Stale signed request accepted (no freshness window)"}, "help": {"text": "Reject nonces outside the btauth/1 freshness window (default 10s/2s)."}, "defaultConfiguration": {"level": "error"}}, {"id": "auth-forgery", "name": "Forged signature accepted", "shortDescription": {"text": "Forged signature accepted"}, "help": {"text": "Verify signatures against the sender hotkey under the trusted scheme only."}, "defaultConfiguration": {"level": "error"}}, {"id": "ssrf-metadata", "name": "SSRF into cloud metadata endpoint", "shortDescription": {"text": "SSRF into cloud metadata endpoint"}, "help": {"text": "Allowlist outbound hosts; block link-local/metadata/private ranges."}, "defaultConfiguration": {"level": "error"}}, {"id": "payload-oversize", "name": "Unbounded request payload (50 MB accepted)", "shortDescription": {"text": "Unbounded request payload (50 MB accepted)"}, "help": {"text": "Cap request bodies (e.g. 1 MB) before parsing."}, "defaultConfiguration": {"level": "error"}}, {"id": "rate-limit", "name": "No rate limiting under burst", "shortDescription": {"text": "No rate limiting under burst"}, "help": {"text": "Per-hotkey token bucket with 429 + Retry-After."}, "defaultConfiguration": {"level": "warning"}}, {"id": "secret-leakage", "name": "Error response leaks secrets / stack trace", "shortDescription": {"text": "Error response leaks secrets / stack trace"}, "help": {"text": "Return opaque errors with a request id; log details server-side only."}, "defaultConfiguration": {"level": "error"}}, {"id": "cors-wildcard-credentials", "name": "CORS wildcard with credentials", "shortDescription": {"text": "CORS wildcard with credentials"}, "help": {"text": "Echo an allowlisted origin; never combine '*' with credentials."}, "defaultConfiguration": {"level": "error"}}, {"id": "security-headers", "name": "Missing hardening headers", "shortDescription": {"text": "Missing hardening headers"}, "help": {"text": "Send X-Content-Type-Options: nosniff and Cache-Control: no-store on API responses."}, "defaultConfiguration": {"level": "note"}}, {"id": "version-banner", "name": "Server banner discloses exact versions", "shortDescription": {"text": "Server banner discloses exact versions"}, "help": {"text": "Strip version numbers from the Server header."}, "defaultConfiguration": {"level": "note"}}, {"id": "schema-range", "name": "Out-of-range score accepted (schema drift)", "shortDescription": {"text": "Out-of-range score accepted (schema drift)"}, "help": {"text": "Validate types and ranges at the edge; reject, never clamp silently."}, "defaultConfiguration": {"level": "error"}}, {"id": "schema-type", "name": "Wrong-typed hotkey accepted", "shortDescription": {"text": "Wrong-typed hotkey accepted"}, "help": {"text": "Strict schema validation before any scoring/state change."}, "defaultConfiguration": {"level": "warning"}}]}}, "results": []}]}}};
+
+async function audit(target){
+  currentTarget = target;
+  if(STATIC_DEMO){
+    render(STATIC_DEMO.reports[target]);
+    return;
+  }
+  const r = await fetch("/api/audit?target=" + target);
+  const reports = await r.json();
+  render(reports[0]);
+}
+
+$("btn-vuln").onclick = () => audit("vulnerable");
+$("btn-hard").onclick = () => audit("hardened");
+$("btn-sarif").onclick = async () => {
+  const text = STATIC_DEMO
+    ? JSON.stringify(STATIC_DEMO.sarif[currentTarget], null, 2)
+    : await (await fetch("/api/audit.sarif?target=" + currentTarget)).text();
+  const blob = new Blob([text], {type:"application/json"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "bastion-" + currentTarget + ".sarif";
+  a.click(); URL.revokeObjectURL(a.href);
+};
+
+if(STATIC_DEMO){
+  $("static-note").textContent =
+    " This hosted demo is static: the twin audits below are real engine" +
+    " output generated at build time (" + STATIC_DEMO.generated + "), the" +
+    " live network strip is fetched live, and auditing your own real" +
+    " endpoint is done with the CLI, never from this page.";
+}
+loadLive();
+audit("vulnerable");
+</script>
+</body>
+</html>

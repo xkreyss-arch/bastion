@@ -18,6 +18,17 @@ roster of agents runs the audit: **Recon** maps the surface, **Attacker**
 probes it, **Verifier** re-checks every failure deterministically, and
 **Reporter** scores it 0–100 with evidence for every verdict.
 
+## Live demo
+
+**https://xkreyss-arch.github.io/bastion/** — click the gate wall: the
+vulnerable twin scores 0/100, the hardened twin 100/100, every stone opens
+its evidence, and the SARIF report downloads. Honest labelling: the hosted
+page is static, so its twin audits are real engine output generated at
+build time (`python3 tools/build_pages.py`), while the live network strip
+is fetched live from the public Taoswap API. Auditing your own real
+endpoint is a CLI job (`audit-url`, ownership-confirmed), never something
+this page does.
+
 ## Quick start
 
 No dependencies. Python 3.10+.

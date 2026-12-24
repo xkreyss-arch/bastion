@@ -71,7 +71,7 @@
   <p class="honest">Built for the SDK&nbsp;v11 era, where miner/validator traffic is plain
   HTTP signed with btauth/1. Audits run against synthetic local twins of your endpoint;
   Bastion never fires attack payloads at third parties. Live subnet data below comes from
-  the public, keyless Taoswap API.</p>
+  the public, keyless Taoswap API.<span id="static-note"></span></p>
 </header>
 <main>
   <section class="live" aria-live="polite">
@@ -166,8 +166,19 @@ function showFinding(f, el){
               : "<p><b>Fix:</b> " + f.remediation + "</p>");
 }
 
+// On the static GitHub Pages demo there is no Python server, so the build
+// embeds audit reports produced by the real engine at build time. Locally
+// (python3 app.py) this stays null and audits run live via /api/audit.
+// The static page never audits a real endpoint — use the CLI audit-url
+// command, ownership-confirmed, for your own endpoint.
+const STATIC_DEMO = /*__BASTION_STATIC__*/null;
+
 async function audit(target){
   currentTarget = target;
+  if(STATIC_DEMO){
+    render(STATIC_DEMO.reports[target]);
+    return;
+  }
   const r = await fetch("/api/audit?target=" + target);
   const reports = await r.json();
   render(reports[0]);
@@ -176,14 +187,23 @@ async function audit(target){
 $("btn-vuln").onclick = () => audit("vulnerable");
 $("btn-hard").onclick = () => audit("hardened");
 $("btn-sarif").onclick = async () => {
-  const r = await fetch("/api/audit.sarif?target=" + currentTarget);
-  const blob = new Blob([await r.text()], {type:"application/json"});
+  const text = STATIC_DEMO
+    ? JSON.stringify(STATIC_DEMO.sarif[currentTarget], null, 2)
+    : await (await fetch("/api/audit.sarif?target=" + currentTarget)).text();
+  const blob = new Blob([text], {type:"application/json"});
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = "bastion-" + currentTarget + ".sarif";
   a.click(); URL.revokeObjectURL(a.href);
 };
 
+if(STATIC_DEMO){
+  $("static-note").textContent =
+    " This hosted demo is static: the twin audits below are real engine" +
+    " output generated at build time (" + STATIC_DEMO.generated + "), the" +
+    " live network strip is fetched live, and auditing your own real" +
+    " endpoint is done with the CLI, never from this page.";
+}
 loadLive();
 audit("vulnerable");
 </script>
